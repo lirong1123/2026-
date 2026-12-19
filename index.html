@@ -113,7 +113,13 @@ canvas#fx{position:fixed;inset:0;pointer-events:none;z-index:30}
 const $=id=>document.getElementById(id);
 const warn=$('warn');
 let db=null;
-try{firebase.initializeApp(window.FB_CONFIG);db=firebase.firestore()}catch(e){warn.hidden=false;warn.textContent='尚未設定資料庫，請工作人員檢查 firebase-config.js'}
+try{
+ if(location.protocol==='file:')throw new Error('請用網址開啟，不要直接雙擊檔案');
+ if(typeof firebase==='undefined')throw new Error('Firebase 程式庫沒有載入，請確認網路');
+ const c=window.FB_CONFIG;
+ if(!c||!c.apiKey||/貼上|你的專案/.test(JSON.stringify(c)))throw new Error('firebase-config.js 還沒填好，或沒有放在同一層');
+ firebase.initializeApp(c);db=firebase.firestore();
+}catch(e){warn.hidden=false;warn.textContent='設定錯誤：'+e.message}
 $('mt').oninput=()=>$('cnt').textContent=$('mt').value.length+' / 50';
 $('ms').onclick=async()=>{
  const err=$('merr');err.textContent='';
@@ -125,7 +131,7 @@ $('ms').onclick=async()=>{
   await db.collection('messages').add({text,nick,kind,ts:Date.now()});
   $('mt').value='';$('mn').value='';$('cnt').textContent='0 / 50';
   $('thx').hidden=false;setTimeout(()=>$('thx').hidden=true,4500);
- }catch(e){err.textContent='送出失敗，請稍後再試'}
+ }catch(e){err.textContent='送出失敗：'+(e.code==='permission-denied'?'沒有權限，請工作人員確認 Firestore 規則已發布（permission-denied）':(e.code||e.message||'請稍後再試'))}
  finally{$('ms').disabled=false}
 };
 </script>

@@ -121,7 +121,7 @@ canvas#fx{position:fixed;inset:0;pointer-events:none;z-index:30}
  <button class="btn" id="ax" style="width:100%;margin-top:14px">關閉</button>
 </div></div>
 <div id="wall" hidden><div class="wh"><b>逐格顯影・留言板</b><span id="wp"></span><button id="wpv" class="btn alt">◀ 上一頁</button><button id="wnx" class="btn alt">下一頁 ▶</button><button id="wx" class="btn alt">✕ 關閉</button></div><div id="wg"></div></div>
-<div id="flash"></div><div class="ov" id="lock" hidden style="align-items:center;z-index:60;background:var(--bg)"><div class="sheet" style="text-align:center;border-radius:22px;width:calc(100% - 32px)"><div style="font-size:46px">🔒</div><h2>工作人員登入</h2><p style="margin:0 0 10px">請輸入通關密碼才能操作</p><input id="lk" type="password" autocomplete="off" style="text-align:center"><div class="err" id="lerr"></div><button class="btn" id="lb" style="width:100%;margin-top:8px">進入</button></div></div>
+<div id="flash"></div><div class="ov" id="lock" style="align-items:center;z-index:60;background:var(--bg)"><div class="sheet" style="text-align:center;border-radius:22px;width:calc(100% - 32px)"><div style="font-size:46px">🔒</div><h2>工作人員登入</h2><p style="margin:0 0 10px">請輸入通關密碼才能操作</p><input id="lk" type="password" autocomplete="off" style="text-align:center"><div class="err" id="lerr"></div><button class="btn" id="lb" style="width:100%;margin-top:8px">進入</button></div></div>
 <div id="toast"></div><canvas id="fx"></canvas>
 <script>
 const $=id=>document.getElementById(id);
@@ -259,18 +259,45 @@ function maybeAdmin(){const a=document.activeElement;if(adminOpen()&&!(a&&a.matc
 
 /* connect (Firebase) */
 const warn=$('warn');
-function bad(){warn.hidden=false;warn.textContent='無法連線資料庫，請檢查 firebase-config.js 與 Firestore 規則'}
-let unlocked=false;
-firebase.initializeApp(window.FB_CONFIG);
-db=firebase.firestore();const auth=firebase.auth();
-auth.setPersistence(firebase.auth.Auth.Persistence.NONE).catch(()=>{});
+let unlocked=false,auth=null;
+const ERR={
+ 'permission-denied':'沒有權限讀寫資料：請到 Firebase → Firestore → 規則，貼上 firestore.rules 並按「發布」，規則裡的 Email 要和 firebase-config.js 的 STAFF_EMAIL 一致',
+ 'unavailable':'連不上 Firebase，請檢查網路',
+ 'failed-precondition':'Firestore 尚未建立，請先在 Firebase 建立 Firestore 資料庫',
+ 'not-found':'找不到 Firestore 資料庫，請先在 Firebase 建立 Firestore 資料庫',
+ 'auth/invalid-credential':'密碼不正確，或這個 Email 還沒在 Authentication 建立使用者',
+ 'auth/wrong-password':'密碼不正確','auth/user-not-found':'這個 Email 還沒在 Authentication 建立使用者',
+ 'auth/invalid-email':'STAFF_EMAIL 格式不正確',
+ 'auth/operation-not-allowed':'Authentication 還沒啟用「電子郵件/密碼」登入方式',
+ 'auth/unauthorized-domain':'這個網址還沒加入 Firebase → Authentication → 設定 → 已授權的網域',
+ 'auth/invalid-api-key':'firebase-config.js 裡的 apiKey 不正確',
+ 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':'firebase-config.js 裡的 apiKey 不正確',
+ 'auth/network-request-failed':'網路連線失敗',
+ 'auth/too-many-requests':'嘗試次數過多，請稍後再試',
+ 'auth/operation-not-supported-in-this-environment':'請不要直接雙擊開啟檔案，要用網址（GitHub Pages 或 localhost）開啟'
+};
+const msgOf=e=>{e=e||{};const h=ERR[e.code];return (h||e.message||'未知錯誤')+(e.code?'（'+e.code+'）':'')};
+function showErr(m){warn.hidden=false;warn.textContent=m;if(!unlocked)$('lerr').textContent=m}
 function applyMode(){$('lock').hidden=unlocked;$('gear').hidden=!unlocked;document.querySelector('.hd p').textContent='集滿 3 枚印章的觀展者，由工作人員確認後抽獎'}
-async function tryUnlock(){$('lerr').textContent='';try{await auth.signInWithEmailAndPassword(window.STAFF_EMAIL,$('lk').value.trim().normalize('NFKC'));$('lk').value=''}catch(e){$('lerr').textContent='密碼不正確';$('lk').select()}}
+async function tryUnlock(){
+ $('lerr').textContent='';
+ if(!auth){return}
+ try{await auth.signInWithEmailAndPassword(window.STAFF_EMAIL,$('lk').value.trim().normalize('NFKC'));$('lk').value=''}
+ catch(e){$('lerr').textContent=msgOf(e);$('lk').select()}
+}
 $('lb').onclick=tryUnlock;$('lk').onkeydown=e=>{if(e.key==='Enter')tryUnlock()};
-auth.onAuthStateChanged(u=>{unlocked=!!u;admin=!!u;applyMode();refresh()});
-db.collection('prizes').orderBy('order','asc').onSnapshot(s=>{prizes=s.docs.map(x=>({id:x.id,...x.data()}));renderPrizes();maybeAdmin()},bad);
-db.collection('messages').orderBy('ts','desc').limit(100).onSnapshot(s=>{msgs=s.docs.map(x=>({id:x.id,...x.data()}));if(!busy&&msgs.length&&$('idle').textContent.includes('還沒有留言'))showMsg();if(wallOn)renderWall();maybeAdmin()},bad);
 applyMode();renderPrizes();
+try{
+ if(location.protocol==='file:')throw {message:'請不要直接雙擊開啟檔案，要用網址（GitHub Pages 或 localhost）開啟'};
+ if(typeof firebase==='undefined')throw {message:'Firebase 程式庫沒有載入，請確認網路能連到 gstatic.com，且沒有被廣告攔截器擋住'};
+ const c=window.FB_CONFIG;
+ if(!c||!c.apiKey||/貼上|你的專案/.test(JSON.stringify(c)))throw {message:'firebase-config.js 還沒填好，或這個檔案沒有跟 staff.html 放在同一層'};
+ firebase.initializeApp(c);db=firebase.firestore();auth=firebase.auth();
+ auth.setPersistence(firebase.auth.Auth.Persistence.NONE).catch(()=>{});
+ auth.onAuthStateChanged(u=>{unlocked=!!u;admin=!!u;applyMode();refresh()});
+ db.collection('prizes').orderBy('order','asc').onSnapshot(s=>{prizes=s.docs.map(x=>({id:x.id,...x.data()}));renderPrizes();maybeAdmin()},e=>showErr('讀取獎品失敗：'+msgOf(e)));
+ db.collection('messages').orderBy('ts','desc').limit(100).onSnapshot(s=>{msgs=s.docs.map(x=>({id:x.id,...x.data()}));if(!busy&&msgs.length&&$('idle').textContent.includes('還沒有留言'))showMsg();if(wallOn)renderWall();maybeAdmin()},e=>showErr('讀取留言失敗：'+msgOf(e)));
+}catch(e){showErr('設定錯誤：'+msgOf(e))}
 </script>
 </body>
 </html>
